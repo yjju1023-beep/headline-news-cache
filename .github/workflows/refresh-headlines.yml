@@ -1,0 +1,47 @@
+name: Refresh encrypted headlines
+
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: headline-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: yjju1023-beep/headline-news
+          ref: main
+          ssh-key: ${{ secrets.HEADLINE_SOURCE_KEY }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Prepare an encrypted snapshot
+        working-directory: private-source
+        env:
+          HEADLINE_ACCESS_CODE: ${{ secrets.HEADLINE_ACCESS_CODE }}
+        run: |
+          npm ci --omit=dev --no-audit --no-fund
+          node publish-snapshot.mjs "$RUNNER_TEMP/headlines.json"
+      - name: Replace the generated snapshot
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref=refs/heads/snapshots
+          previous=$(git ls-remote origin "$ref" | cut -f1)
+          blob=$(git hash-object -w "$RUNNER_TEMP/headlines.json")
+          tree=$(printf '100644 blob %s\tlatest.json\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" -m 'Refresh encrypted headline list')
+          git push --force-with-lease="$ref:$previous" origin "$commit:$ref"
